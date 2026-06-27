@@ -61,6 +61,7 @@ def cmd_login(args: argparse.Namespace) -> None:
     if not mk:
         sys.exit("Masterkey vuota.")
     probe, _ = sign_token("", mk, 600)
+    print(f"Connessione a {host}…")
     with httpx.Client(base_url=host, timeout=30) as c:
         r = c.post("/clodia/whoami", json={"token": probe})
     if r.status_code == 401:
@@ -164,6 +165,15 @@ def main() -> None:
         args.func(args)
     except httpx.HTTPStatusError as e:
         sys.exit(f"Errore HTTP {e.response.status_code}: {e.response.text[:200]}")
+    except httpx.ConnectError:
+        host = getattr(args, "host", None) or (_load() or {}).get("host") or DEFAULT_HOST
+        sys.exit(
+            f"Impossibile connettersi a {host}.\n"
+            "Verifica:  l'host è raggiungibile (es. curl <host>/health) e che al "
+            "login tu abbia passato --host dell'istanza (default: localhost:7842)."
+        )
+    except httpx.TransportError as e:
+        sys.exit(f"Errore di rete: {e}")
     except KeyboardInterrupt:
         sys.exit(0)
 
