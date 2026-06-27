@@ -149,11 +149,20 @@ def cmd_chat(args: argparse.Namespace) -> None:
             if text in ("/exit", "/quit"):
                 break
             c.post(f"{base}/post", json={"content": text})
-            # attesa risposta: spinner Rich + polling ogni 1.5s
+            # attesa risposta: spinner manuale main-thread (robusto in ogni terminale,
+            # niente dipendenza dal Live di Rich) + polling ogni 1.5s
             new_msgs: list[dict] = []
+            frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+            fi = 0
             start = time.time()
-            with console.status(f"[bold]{args.agent}[/] sta scrivendo…", spinner="dots"):
-                while time.time() - start < args.timeout:
+            last_poll = 0.0
+            while time.time() - start < args.timeout:
+                el = int(time.time() - start)
+                sys.stdout.write(f"\r{frames[fi % len(frames)]} {args.agent} sta scrivendo… {el}s ")
+                sys.stdout.flush()
+                fi += 1
+                if time.time() - last_poll >= 1.5:
+                    last_poll = time.time()
                     for m in messages():
                         if m["id"] in seen:
                             continue
@@ -162,7 +171,9 @@ def cmd_chat(args: argparse.Namespace) -> None:
                             new_msgs.append(m)
                     if new_msgs:
                         break
-                    time.sleep(1.5)
+                time.sleep(0.2)
+            sys.stdout.write("\r" + " " * 52 + "\r")
+            sys.stdout.flush()
             if not new_msgs:
                 console.print(f"[yellow](nessuna risposta entro {args.timeout}s — prova un "
                               "altro agente o controlla il provider)[/]\n")
