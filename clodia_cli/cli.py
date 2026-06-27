@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import itertools
+
 import json
 import os
 import pathlib
@@ -116,6 +116,10 @@ def cmd_topics(_args: argparse.Namespace) -> None:
 
 
 def cmd_chat(args: argparse.Namespace) -> None:
+    from rich.console import Console
+    from rich.markdown import Markdown
+
+    console = Console()
     s = _need()
     me = s["principal"]
     with _client(s) as c:
@@ -128,7 +132,8 @@ def cmd_chat(args: argparse.Namespace) -> None:
 
         seen = {m["id"] for m in messages()}
         pending: list[str] = []
-        print(f"Chat con {args.agent}  (Ctrl-D o /exit per uscire; rispondi col numero alle scelte)\n")
+        console.print(f"Chat con [bold]{args.agent}[/]  (Ctrl-D o /exit per uscire; "
+                      "rispondi col numero alle scelte)\n")
         while True:
             try:
                 text = input(f"{me} › ").strip()
@@ -137,45 +142,40 @@ def cmd_chat(args: argparse.Namespace) -> None:
                 break
             if pending and text.isdigit() and 1 <= int(text) <= len(pending):
                 text = pending[int(text) - 1]
-                print(f"  → {text}")
+                console.print(f"  → {text}")
             pending = []
             if not text:
                 continue
             if text in ("/exit", "/quit"):
                 break
             c.post(f"{base}/post", json={"content": text})
-            # attende la risposta dell'agente: spinner animato + polling ogni 1.5s
-            frames = itertools.cycle("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+            # attesa risposta: spinner Rich + polling ogni 1.5s
+            new_msgs: list[dict] = []
             start = time.time()
-            last_poll = 0.0
-            got = False
-            while time.time() - start < args.timeout:
-                el = int(time.time() - start)
-                sys.stdout.write(f"\r{next(frames)} {args.agent} sta scrivendo… {el}s ")
-                sys.stdout.flush()
-                if time.time() - last_poll >= 1.5:
-                    last_poll = time.time()
+            with console.status(f"[bold]{args.agent}[/] sta scrivendo…", spinner="dots"):
+                while time.time() - start < args.timeout:
                     for m in messages():
-                        if m["id"] in seen or m["author"] == me:
-                            seen.add(m["id"])
+                        if m["id"] in seen:
                             continue
                         seen.add(m["id"])
-                        clean, choices = parse_choices(m["text"])
-                        sys.stdout.write("\r" + " " * 48 + "\r")
-                        print(f"{m['author']} › {clean}\n")
-                        if choices:
-                            for i, ch in enumerate(choices, 1):
-                                print(f"   [{i}] {ch}")
-                            print()
-                            pending = choices
-                        got = True
-                    if got:
+                        if m["author"] != me:
+                            new_msgs.append(m)
+                    if new_msgs:
                         break
-                time.sleep(0.2)
-            if not got:
-                sys.stdout.write("\r" + " " * 48 + "\r")
-                print(f"(nessuna risposta entro {args.timeout}s — l'agente potrebbe non aver "
-                      "risposto: prova un altro agente o controlla il provider)\n")
+                    time.sleep(1.5)
+            if not new_msgs:
+                console.print(f"[yellow](nessuna risposta entro {args.timeout}s — prova un "
+                              "altro agente o controlla il provider)[/]\n")
+                continue
+            for m in new_msgs:
+                clean, choices = parse_choices(m["text"])
+                console.print(f"[bold cyan]{m['author']}[/] ›")
+                console.print(Markdown(clean))
+                if choices:
+                    for i, ch in enumerate(choices, 1):
+                        console.print(f"   [bold]{i}[/] {ch}")
+                    pending = choices
+                console.print()
 
 
 def main() -> None:
