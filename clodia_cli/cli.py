@@ -1,0 +1,172 @@
+"""clodia — client da terminale per un'istanza Clodia Agency in esecuzione.
+
+Si collega all'agent-server (stessa API di webui/PWA): login PKI, lista agenti/
+topic, e chat (DM) con streaming via polling. Non avvia una nuova Clodia: è un
+client verso l'istanza già in esecuzione.
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import pathlib
+import sys
+import time
+
+import httpx
+
+from .auth import sign_token
+
+SESSION_PATH = pathlib.Path.home() / ".clodia" / "session.json"
+DEFAULT_HOST = os.environ.get("CLODIA_HOST", "http://localhost:7842")
+
+
+# ── sessione ────────────────────────────────────────────────────────────────
+def _load() -> dict | None:
+    try:
+        s = json.loads(SESSION_PATH.read_text())
+        if s.get("token") and s.get("exp", 0) > time.time():
+            return s
+    except Exception:
+        pass
+    return None
+
+
+def _save(s: dict) -> None:
+    SESSION_PATH.parent.mkdir(parents=True, exist_ok=True)
+    SESSION_PATH.write_text(json.dumps(s))
+    SESSION_PATH.chmod(0o600)
+
+
+def _need() -> dict:
+    s = _load()
+    if not s:
+        sys.exit("Non sei loggato. Esegui:  clodia login")
+    return s
+
+
+def _client(s: dict) -> httpx.Client:
+    return httpx.Client(
+        base_url=s["host"].rstrip("/"),
+        headers={"Authorization": f"Bearer {s['token']}"},
+        timeout=30,
+    )
+
+
+# ── comandi ─────────────────────────────────────────────────────────────────
+def cmd_login(args: argparse.Namespace) -> None:
+    host = (args.host or DEFAULT_HOST).rstrip("/")
+    mk = getpass.getpass("Masterkey (recovery key, non viene mostrata): ").strip()
+    if not mk:
+        sys.exit("Masterkey vuota.")
+    probe, _ = sign_token("", mk, 600)
+    with httpx.Client(base_url=host, timeout=30) as c:
+        r = c.post("/clodia/whoami", json={"token": probe})
+    if r.status_code == 401:
+        sys.exit("Chiave non riconosciuta: nessun profilo corrisponde su questa istanza.")
+    r.raise_for_status()
+    principal = r.json().get("principal")
+    token, exp = sign_token(principal, mk)
+    _save({"host": host, "principal": principal, "token": token, "exp": exp})
+    print(f"Loggato come '{principal}' su {host}")
+
+
+def cmd_logout(_args: argparse.Namespace) -> None:
+    SESSION_PATH.unlink(missing_ok=True)
+    print("Sessione rimossa.")
+
+
+def cmd_whoami(_args: argparse.Namespace) -> None:
+    s = _need()
+    print(f"{s['principal']} @ {s['host']}")
+
+
+def cmd_agents(_args: argparse.Namespace) -> None:
+    s = _need()
+    with _client(s) as c:
+        agents = c.get("/api/agents").raise_for_status().json().get("agents", [])
+    for a in agents:
+        tag = a.get("type", "")
+        print(f"  {a['name']:<14} {tag:<7} {a.get('display_name', '')}")
+
+
+def cmd_topics(_args: argparse.Namespace) -> None:
+    s = _need()
+    with _client(s) as c:
+        topics = c.get("/topics").raise_for_status().json()
+    for t in topics:
+        print(f"  [{t.get('tier', '?')}] {t.get('name')}  — {t.get('title', '')}")
+
+
+def cmd_chat(args: argparse.Namespace) -> None:
+    s = _need()
+    me = s["principal"]
+    with _client(s) as c:
+        dm = c.post("/clodia/dms", json={"with": args.agent}).raise_for_status().json()
+        tier, name = dm["tier"], dm["name"]
+        base = f"/clodia/channels/{tier}/{name}"
+
+        def messages() -> list[dict]:
+            return c.get(f"{base}/messages").raise_for_status().json().get("messages", [])
+
+        seen = {m["id"] for m in messages()}
+        print(f"Chat con {args.agent}  (Ctrl-D o /exit per uscire)\n")
+        while True:
+            try:
+                text = input(f"{me} › ").strip()
+            except EOFError:
+                print()
+                break
+            if not text:
+                continue
+            if text in ("/exit", "/quit"):
+                break
+            c.post(f"{base}/post", json={"content": text})
+            # attende la risposta dell'agente (polling)
+            sys.stdout.write(f"{args.agent} sta scrivendo…\r")
+            sys.stdout.flush()
+            deadline = time.time() + 240
+            got = False
+            while time.time() < deadline:
+                time.sleep(1.5)
+                for m in messages():
+                    if m["id"] in seen:
+                        continue
+                    seen.add(m["id"])
+                    if m["author"] == me:
+                        continue
+                    sys.stdout.write(" " * 40 + "\r")
+                    print(f"{m['author']} › {m['text']}\n")
+                    got = True
+                if got:
+                    break
+            if not got:
+                sys.stdout.write(" " * 40 + "\r")
+                print("(nessuna risposta entro il timeout)\n")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="clodia", description=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    pl = sub.add_parser("login", help="autentica con la masterkey")
+    pl.add_argument("--host", help=f"URL dell'istanza (default {DEFAULT_HOST})")
+    pl.set_defaults(func=cmd_login)
+    sub.add_parser("logout", help="rimuove la sessione").set_defaults(func=cmd_logout)
+    sub.add_parser("whoami", help="chi sei e dove").set_defaults(func=cmd_whoami)
+    sub.add_parser("agents", help="lista agenti").set_defaults(func=cmd_agents)
+    sub.add_parser("topics", help="lista topic visibili").set_defaults(func=cmd_topics)
+    pc = sub.add_parser("chat", help="apri una chat (DM) con un agente")
+    pc.add_argument("agent", help="nome dell'agente (es. clodia, ophelia)")
+    pc.set_defaults(func=cmd_chat)
+    args = p.parse_args()
+    try:
+        args.func(args)
+    except httpx.HTTPStatusError as e:
+        sys.exit(f"Errore HTTP {e.response.status_code}: {e.response.text[:200]}")
+    except KeyboardInterrupt:
+        sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()
