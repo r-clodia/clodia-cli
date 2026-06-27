@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import itertools
 import json
 import os
 import pathlib
@@ -124,27 +125,32 @@ def cmd_chat(args: argparse.Namespace) -> None:
             if text in ("/exit", "/quit"):
                 break
             c.post(f"{base}/post", json={"content": text})
-            # attende la risposta dell'agente (polling)
-            sys.stdout.write(f"{args.agent} sta scrivendo…\r")
-            sys.stdout.flush()
-            deadline = time.time() + 240
+            # attende la risposta dell'agente: spinner animato + polling ogni 1.5s
+            frames = itertools.cycle("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+            start = time.time()
+            last_poll = 0.0
             got = False
-            while time.time() < deadline:
-                time.sleep(1.5)
-                for m in messages():
-                    if m["id"] in seen:
-                        continue
-                    seen.add(m["id"])
-                    if m["author"] == me:
-                        continue
-                    sys.stdout.write(" " * 40 + "\r")
-                    print(f"{m['author']} › {m['text']}\n")
-                    got = True
-                if got:
-                    break
+            while time.time() - start < args.timeout:
+                el = int(time.time() - start)
+                sys.stdout.write(f"\r{next(frames)} {args.agent} sta scrivendo… {el}s ")
+                sys.stdout.flush()
+                if time.time() - last_poll >= 1.5:
+                    last_poll = time.time()
+                    for m in messages():
+                        if m["id"] in seen or m["author"] == me:
+                            seen.add(m["id"])
+                            continue
+                        seen.add(m["id"])
+                        sys.stdout.write("\r" + " " * 48 + "\r")
+                        print(f"{m['author']} › {m['text']}\n")
+                        got = True
+                    if got:
+                        break
+                time.sleep(0.2)
             if not got:
-                sys.stdout.write(" " * 40 + "\r")
-                print("(nessuna risposta entro il timeout)\n")
+                sys.stdout.write("\r" + " " * 48 + "\r")
+                print(f"(nessuna risposta entro {args.timeout}s — l'agente potrebbe non aver "
+                      "risposto: prova un altro agente o controlla il provider)\n")
 
 
 def main() -> None:
@@ -159,6 +165,7 @@ def main() -> None:
     sub.add_parser("topics", help="lista topic visibili").set_defaults(func=cmd_topics)
     pc = sub.add_parser("chat", help="apri una chat (DM) con un agente")
     pc.add_argument("agent", help="nome dell'agente (es. clodia, ophelia)")
+    pc.add_argument("--timeout", type=int, default=240, help="secondi di attesa risposta (default 240)")
     pc.set_defaults(func=cmd_chat)
     args = p.parse_args()
     try:
