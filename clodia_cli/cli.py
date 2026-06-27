@@ -12,6 +12,7 @@ import itertools
 import json
 import os
 import pathlib
+import re
 import sys
 import time
 
@@ -21,6 +22,19 @@ from .auth import sign_token
 
 SESSION_PATH = pathlib.Path.home() / ".clodia" / "session.json"
 DEFAULT_HOST = os.environ.get("CLODIA_HOST", "http://localhost:7842")
+
+_CHOICES_RE = re.compile(r"<!--\s*choices(?:-multi)?\s*=(.*?)-->", re.I | re.S)
+
+
+def parse_choices(text: str) -> tuple[str, list[str]]:
+    """Estrae il marcatore `<!-- choices=A,B,C -->` (o choices-multi): ritorna il
+    testo ripulito + la lista di opzioni."""
+    m = _CHOICES_RE.search(text or "")
+    clean = _CHOICES_RE.sub("", text or "").strip()
+    if not m:
+        return clean, []
+    items = [x.strip() for x in re.split(r"[,;|]", m.group(1)) if x.strip()]
+    return clean, items
 
 
 # ── sessione ────────────────────────────────────────────────────────────────
@@ -113,13 +127,18 @@ def cmd_chat(args: argparse.Namespace) -> None:
             return c.get(f"{base}/messages").raise_for_status().json().get("messages", [])
 
         seen = {m["id"] for m in messages()}
-        print(f"Chat con {args.agent}  (Ctrl-D o /exit per uscire)\n")
+        pending: list[str] = []
+        print(f"Chat con {args.agent}  (Ctrl-D o /exit per uscire; rispondi col numero alle scelte)\n")
         while True:
             try:
                 text = input(f"{me} › ").strip()
             except EOFError:
                 print()
                 break
+            if pending and text.isdigit() and 1 <= int(text) <= len(pending):
+                text = pending[int(text) - 1]
+                print(f"  → {text}")
+            pending = []
             if not text:
                 continue
             if text in ("/exit", "/quit"):
@@ -141,8 +160,14 @@ def cmd_chat(args: argparse.Namespace) -> None:
                             seen.add(m["id"])
                             continue
                         seen.add(m["id"])
+                        clean, choices = parse_choices(m["text"])
                         sys.stdout.write("\r" + " " * 48 + "\r")
-                        print(f"{m['author']} › {m['text']}\n")
+                        print(f"{m['author']} › {clean}\n")
+                        if choices:
+                            for i, ch in enumerate(choices, 1):
+                                print(f"   [{i}] {ch}")
+                            print()
+                            pending = choices
                         got = True
                     if got:
                         break
