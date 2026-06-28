@@ -41,10 +41,22 @@ def parse_choices(text: str) -> tuple[str, list[str]]:
 def _load() -> dict | None:
     try:
         s = json.loads(SESSION_PATH.read_text())
-        if s.get("token") and s.get("exp", 0) > time.time():
-            return s
     except Exception:
-        pass
+        return None
+    if s.get("token") and s.get("exp", 0) > time.time():
+        return s
+    # Token scaduto: se la masterkey è stata salvata ("ricordami"), ri-firma in
+    # automatico senza richiederla. La masterkey resta solo in ~/.clodia (chmod 600).
+    mk = s.get("masterkey")
+    if mk and s.get("principal"):
+        try:
+            token, exp = sign_token(s["principal"], mk)
+            s["token"] = token
+            s["exp"] = exp
+            _save(s)
+            return s
+        except Exception:
+            return None
     return None
 
 
@@ -84,7 +96,14 @@ def cmd_login(args: argparse.Namespace) -> None:
     r.raise_for_status()
     principal = r.json().get("principal")
     token, exp = sign_token(principal, mk)
-    _save({"host": host, "principal": principal, "token": token, "exp": exp})
+    sess = {"host": host, "principal": principal, "token": token, "exp": exp}
+    # "Ricordami" (default): salva la masterkey in ~/.clodia/session.json (chmod 600)
+    # per ri-firmare il token alla scadenza senza richiederla. --no-remember per
+    # tenere solo il token effimero (la dovrai reinserire alla scadenza).
+    if not args.no_remember:
+        sess["masterkey"] = mk
+        print("Masterkey salvata in ~/.clodia (chmod 600) per il re-login automatico — usa 'clodia logout' per rimuoverla.")
+    _save(sess)
     print(f"Loggato come '{principal}' su {host}")
 
 
@@ -193,6 +212,8 @@ def main() -> None:
     p = argparse.ArgumentParser(prog="clodia", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
     pl = sub.add_parser("login", help="autentica con la masterkey")
+    pl.add_argument("--no-remember", action="store_true",
+                    help="non salvare la masterkey (la reinserirai alla scadenza del token)")
     pl.add_argument("--host", help=f"URL dell'istanza (default {DEFAULT_HOST})")
     pl.set_defaults(func=cmd_login)
     sub.add_parser("logout", help="rimuove la sessione").set_defaults(func=cmd_logout)
