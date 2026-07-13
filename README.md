@@ -20,4 +20,6 @@ localmente un token `ckt1`; `/clodia/whoami` identifica il principal dalla firma
 La sessione è in `~/.clodia/session.json` (chmod 600). `CLODIA_HOST` imposta l'host di default.
 
 ## Licenza
+
+Copyright (C) 2026 Davide Carboni.
 Apache-2.0.
