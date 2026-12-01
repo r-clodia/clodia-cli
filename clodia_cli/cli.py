@@ -18,6 +18,7 @@ import time
 
 import httpx
 
+from . import packs as packs_cmd
 from .auth import sign_token
 
 SESSION_PATH = pathlib.Path.home() / ".clodia" / "session.json"
@@ -224,6 +225,7 @@ def main() -> None:
     pc.add_argument("agent", help="nome dell'agente (es. clodia, ophelia)")
     pc.add_argument("--timeout", type=int, default=240, help="secondi di attesa risposta (default 240)")
     pc.set_defaults(func=cmd_chat)
+    packs_cmd.add_parser(sub, lambda: _client(_need()))
     args = p.parse_args()
     try:
         args.func(args)

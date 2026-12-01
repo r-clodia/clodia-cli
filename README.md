@@ -19,6 +19,20 @@ La masterkey (recovery key, pkcs8 base64) **non lascia la macchina**: si firma s
 localmente un token `ckt1`; `/clodia/whoami` identifica il principal dalla firma.
 La sessione è in `~/.clodia/session.json` (chmod 600). `CLODIA_HOST` imposta l'host di default.
 
+## Pack (admin), senza la GUI
+```bash
+clodia packs                          # pack installati: versione, upstream, setup da fare
+clodia packs import tomato-pack.zip   # importa/aggiorna da .zip (o da URL)
+clodia packs update tomato            # aggiorna dall'upstream dichiarato (--all: tutti + setup)
+clodia packs check tomato             # c'è una versione più recente?
+clodia packs report                   # dichiarazioni vs backend montati, setup in sospeso
+clodia packs mcp letterhead           # il backend MCP è operativo? (exit 1 se no)
+```
+Stessa API della pagina «Pack», solo per admin: decide il PDP del gateway sul token
+firmato della sessione. `--json` stampa la risposta del server così com'è, per script e
+agenti. Per un agente (es. Claude Code) basta una sessione salvata con `clodia login`
+(«ricordami»): poi i comandi non chiedono più niente.
+
 ## Licenza
 
 Copyright (C) 2026 Davide Carboni.
