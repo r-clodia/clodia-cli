@@ -82,10 +82,28 @@ def _client(s: dict) -> httpx.Client:
     )
 
 
+def _read_masterkey(args: argparse.Namespace) -> str:
+    """From `--key-file`, from a pipe, or typed at a terminal. Never from an
+    argument: it would end up in the shell history and in `ps`."""
+    if args.key_file:
+        path = pathlib.Path(args.key_file).expanduser()
+        try:
+            return path.read_text().strip()
+        except OSError as e:
+            sys.exit(f"Non riesco a leggere {path}: {e.strerror}")
+    if not sys.stdin.isatty():
+        return sys.stdin.read().strip()
+    try:
+        return getpass.getpass("Masterkey (recovery key, non viene mostrata): ").strip()
+    except EOFError:
+        sys.exit("Nessun terminale per digitare la masterkey: usa --key-file <file> "
+                 "oppure passala da stdin (clodia login < file).")
+
+
 # ── comandi ─────────────────────────────────────────────────────────────────
 def cmd_login(args: argparse.Namespace) -> None:
     host = (args.host or DEFAULT_HOST).rstrip("/")
-    mk = getpass.getpass("Masterkey (recovery key, non viene mostrata): ").strip()
+    mk = _read_masterkey(args)
     if not mk:
         sys.exit("Masterkey vuota.")
     probe, _ = sign_token("", mk, 600)
@@ -216,6 +234,7 @@ def main() -> None:
     pl.add_argument("--no-remember", action="store_true",
                     help="non salvare la masterkey (la reinserirai alla scadenza del token)")
     pl.add_argument("--host", help=f"URL dell'istanza (default {DEFAULT_HOST})")
+    pl.add_argument("--key-file", help="legge la masterkey da questo file (per agenti e shell senza terminale)")
     pl.set_defaults(func=cmd_login)
     sub.add_parser("logout", help="rimuove la sessione").set_defaults(func=cmd_logout)
     sub.add_parser("whoami", help="chi sei e dove").set_defaults(func=cmd_whoami)
