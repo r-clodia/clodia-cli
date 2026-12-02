@@ -15,6 +15,9 @@ clodia agents                                   # lista agenti
 clodia topics                                   # topic visibili
 clodia chat clodia                              # REPL di chat (DM) con un agente
 ```
+Senza terminale interattivo (script, agenti): `clodia login --host … --key-file <file>` oppure
+`clodia login --host … < file`. Mai come argomento, che finirebbe nella history e in `ps`.
+
 La masterkey (recovery key, pkcs8 base64) **non lascia la macchina**: si firma solo
 localmente un token `ckt1`; `/clodia/whoami` identifica il principal dalla firma.
 La sessione è in `~/.clodia/session.json` (chmod 600). `CLODIA_HOST` imposta l'host di default.

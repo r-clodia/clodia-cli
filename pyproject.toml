@@ -1,6 +1,6 @@
 [project]
 name = "clodia-cli"
-version = "0.3.0"
+version = "0.3.1"
 description = "Terminal client for a running Clodia Agency instance (chat with agents over the agent-server API)."
 readme = "README.md"
 requires-python = ">=3.10"
